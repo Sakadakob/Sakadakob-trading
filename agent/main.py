@@ -12,6 +12,7 @@ import json
 import logging
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -114,14 +115,13 @@ class Agent:
     def process(self, sym, candle_ts, ind, klines, cand, extra=None):
         recent = [[round(float(x[1]), 6), round(float(x[2]), 6), round(float(x[3]), 6), round(float(x[4]), 6)]
                   for x in klines[-24:]]
-        reg = self.conn.execute("SELECT score FROM regime ORDER BY run_at DESC LIMIT 1").fetchone()
         context = {
             "symbol": sym, "interval": self.cfg.interval, "candle_close_utc": candle_ts.isoformat(),
             "rule": cand["rule"], "entry": cand["entry"], "stop_loss": cand["stop"], "target": cand["target"],
             "reward_to_risk": self.cfg.target_r,
             "indicators": {k2: ind[k2] for k2 in ("ema20", "ema50", "ema200", "rsi14", "atr14")},
             "last_24_candles_ohlc_oldest_first": recent,
-            "crypto_regime_score": reg[0] if reg else None,
+            "crypto_market_regime": self.regime_context(),
         }
         if extra:
             context.update(extra)
@@ -180,16 +180,29 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - advisory only
             log.error("regime analyzer failed: %s", e)
             return
-        score = report.get("composite", {}).get("composite_score") or report.get("composite_score")
-        self.conn.execute("INSERT INTO regime (score, report) VALUES (%s, %s)", (score, json.dumps(report)))
-        log.info("crypto regime score=%s", score)
+        comp = report.get("composite", {})
+        score = comp.get("score")
+        conn = db.connect(self.cfg.database_url)  # runs in its own thread
+        conn.execute("INSERT INTO regime (score, report) VALUES (%s, %s)", (score, json.dumps(report)))
+        conn.close()
+        log.info("crypto regime score=%s zone=%s", score, comp.get("zone"))
+
+    def regime_context(self):
+        row = self.conn.execute("SELECT score, report, run_at FROM regime ORDER BY run_at DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        rep = row[1] or {}
+        return {"score_0_to_100": row[0], "zone": rep.get("composite", {}).get("zone"),
+                "as_of": str(row[2]),
+                "components": {k: v.get("signal") for k, v in rep.get("components", {}).items()
+                               if isinstance(v, dict)}}
 
     def daily_jobs(self):
         now = datetime.now(timezone.utc)
         today = str(now.date())
         if db.get_state(self.conn, "regime_day") != today and now.hour >= self.cfg.regime_hour_utc:
-            self.run_regime()
             db.set_state(self.conn, "regime_day", today)
+            threading.Thread(target=self.run_regime, name="regime", daemon=True).start()
         if db.get_state(self.conn, f"{self.mode}:report_day") != today and now.hour >= self.cfg.report_hour_utc:
             self.tg.send(reports.daily(self.conn, self.cfg))
             db.set_state(self.conn, f"{self.mode}:report_day", today)

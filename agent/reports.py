@@ -41,7 +41,8 @@ def daily(conn, cfg):
                          (mode,)).fetchone()
     opened = conn.execute("SELECT count(*) FROM positions WHERE mode=%s AND opened_at > now() - interval '24 hours'",
                           (mode,)).fetchone()[0]
-    reg = conn.execute("SELECT score, run_at FROM regime ORDER BY run_at DESC LIMIT 1").fetchone()
+    reg = conn.execute("SELECT round(score::numeric,1)::text || ' ' || COALESCE(report->'composite'->>'zone','') "
+                       "FROM regime ORDER BY run_at DESC LIMIT 1").fetchone()
     lines = [f"Daily report - {_mode_line(cfg)}",
              f"Last 24h: {cands[0]} signals, {cands[3]} blocked by risk guard, {cands[1]} approved / "
              f"{cands[2]} rejected by Claude, {opened} entries",
