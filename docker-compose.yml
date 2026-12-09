@@ -1,0 +1,30 @@
+# Phase 1: watch-only. No published ports; both services stay on the internal network.
+services:
+  watcher:
+    image: trading-agent-watcher:phase1
+    pull_policy: never
+    restart: unless-stopped
+    depends_on: [db]
+    environment:
+      DATABASE_URL: postgresql://agent:${POSTGRES_PASSWORD}@db:5432/trading
+      PAIRS: ${PAIRS:-BTCUSDT,ETHUSDT,PAXGUSDT}
+      KLINE_INTERVAL: ${KLINE_INTERVAL:-15m}
+      POLL_SECONDS: ${POLL_SECONDS:-900}
+      LIVE_TRADING: "false"
+      RISK_PER_TRADE_PCT: ${RISK_PER_TRADE_PCT:-1}
+      MAX_POSITION_PCT: ${MAX_POSITION_PCT:-10}
+      DAILY_LOSS_PAUSE_PCT: ${DAILY_LOSS_PAUSE_PCT:-3}
+      MAX_TRADES_PER_DAY: ${MAX_TRADES_PER_DAY:-5}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_DB: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - trading-db:/var/lib/postgresql/data
+volumes:
+  trading-db:
