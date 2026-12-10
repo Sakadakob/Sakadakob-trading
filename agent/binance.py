@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 import requests
 
-FORBIDDEN_PATH_PARTS = ("withdraw", "capital", "transfer", "margin", "futures", "loan", "convert", "pay")
+FORBIDDEN_PATH_PARTS = ("fapi", "dapi", "papi", "withdraw", "capital", "transfer", "margin", "futures", "loan", "convert", "pay")
 
 
 class Public:

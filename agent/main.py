@@ -66,9 +66,12 @@ class Agent:
             problems.append("the API key is not IP-restricted - restrict it to this server's IP")
         if not r.get("enableSpotAndMarginTrading"):
             problems.append("the API key cannot trade spot - enable Spot & Margin Trading")
-        for flag in ("enableFutures", "enableMargin", "enableInternalTransfer", "permitsUniversalTransfer"):
+        # Futures may be enabled on this key (owner's choice, 2026-12-10: one key shared with the futures
+        # breakout bot). This agent still cannot call any futures/margin/transfer/withdraw endpoint:
+        # binance.Signed blocks those paths in code.
+        for flag in ("enableMargin", "enableInternalTransfer", "permitsUniversalTransfer"):
             if r.get(flag):
-                problems.append(f"the API key has {flag} on - turn it off (spot only)")
+                problems.append(f"the API key has {flag} on - turn it off")
         if problems:
             msg = "Live trading refused to start: " + "; ".join(problems)
             log.error(msg)
