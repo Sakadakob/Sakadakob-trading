@@ -85,7 +85,8 @@ class SpotBreakout:
             self.send(f"{sym} long breakout skipped: BTC regime {self.regime} (no new longs)")
             return
         equity, free = self.a.equity()
-        ok, why = risk.pre_check(self.conn, self.a.cfg, sym, equity, mode=self.mode)
+        dd_eq = self.a.combined_equity() if self.mode == "live" else None
+        ok, why = risk.pre_check(self.conn, self.a.cfg, sym, equity, mode=self.mode, dd_equity=dd_eq)
         if not ok:
             self.send(f"{sym} long breakout skipped: {why}")
             return

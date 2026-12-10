@@ -25,6 +25,7 @@ import reports
 import risk
 import signals
 from binance import Public, Signed
+import wallets
 from breakout_spot import SpotBreakout
 from executor import DryRunExecutor, LiveExecutor
 from review import Reviewer
@@ -78,6 +79,11 @@ class Agent:
                 sys.exit(f"{sym} is not a tradable USDT spot pair")
 
     # ---------- equity ----------
+    def combined_equity(self):
+        """Spot equity + USDT-M futures wallet (incl. open positions). None if the futures wallet is unreadable."""
+        fut = wallets.futures_equity()
+        return None if fut is None else self.equity()[0] + fut
+
     def equity(self):
         if self.signed:
             bal = self.signed.balances()
@@ -142,7 +148,8 @@ class Agent:
             return outcome
 
         equity, free = self.equity()
-        ok, why = risk.pre_check(self.conn, self.cfg, sym, equity) if self.mode != "selftest" else (True, "selftest")
+        dd_eq = self.combined_equity() if self.mode == "live" else None
+        ok, why = risk.pre_check(self.conn, self.cfg, sym, equity, dd_equity=dd_eq) if self.mode != "selftest" else (True, "selftest")
         if not ok:
             log.info("%s candidate blocked: %s", sym, why)
             return finish("blocked", guard_ok=False, guard_reason=why)
@@ -218,10 +225,17 @@ class Agent:
         """Every few minutes: compare what Binance holds with what the agent thinks it holds.
         Risk-reducing only: it can turn the kill switch on and alert, never place orders."""
         eq, _ = self.equity()
-        hit, first = risk.drawdown_hit(self.conn, self.mode, eq)
-        if hit:
-            self._alert_once(f"{self.mode}:dd_alert", f"equity {eq:.2f} USDT is {risk.MAX_DRAWDOWN_PCT:g}% or more "
-                             f"below the starting {first:.2f} USDT. New entries are stopped.")
+        comb = self.combined_equity()
+        if comb is None:
+            self._alert_once(f"{self.mode}:fut_unreadable", "cannot read the futures wallet (BINANCE_FUTURES_API_KEY "
+                             "missing or failing), so the spot+futures drawdown floor cannot be checked. "
+                             "New entries are stopped until it can.")
+        else:
+            hit, first = risk.drawdown_hit(self.conn, self.mode, comb, combined=True)
+            if hit:
+                self._alert_once(f"{self.mode}:dd_alert", f"spot+futures equity {comb:.2f} USDT is "
+                                 f"{risk.MAX_DRAWDOWN_PCT:g}% or more below the starting {first:.2f} USDT. "
+                                 "New entries are stopped.")
         bal = self.signed.balances()
         cap = eq * self.cfg.max_position_pct / 100 * 1.10
         open_rows = self.conn.execute("SELECT symbol, oco_list_id FROM positions WHERE mode='live' "
@@ -264,10 +278,13 @@ class Agent:
         self.tg.start_listener()
         self.tg.send(f"Trading agent started - {reports._mode_line(c)}. Send /help for commands.")
         if self.signed:
-            eq, _ = self.equity()
-            first = risk.start_equity(self.conn, self.mode, eq)
-            log.info("guards: 3 losses in a row -> 12h pause; no new entries below %.2f USDT (10%% under start "
-                     "%.2f); watchdog every %ss", first * 0.9, first, WATCHDOG_SECONDS)
+            comb = self.combined_equity()
+            if comb is None:
+                log.warning("guards: futures wallet unreadable - no new entries until the combined floor can be checked")
+            else:
+                first = risk.start_equity(self.conn, self.mode, comb, combined=True)
+                log.info("guards: 3 losses in a row -> 12h pause; no new entries below %.2f USDT spot+futures "
+                         "(10%% under start %.2f); watchdog every %ss", first * 0.9, first, WATCHDOG_SECONDS)
         if self.breakout:
             log.info("breakout strategy (spot, long only, 4h): %s", self.breakout.label)
         last_watch = 0.0

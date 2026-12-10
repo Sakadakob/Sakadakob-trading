@@ -38,9 +38,10 @@ LOSS_STREAK_PAUSE_H = 12
 MAX_DRAWDOWN_PCT = 10.0
 
 
-def start_equity(conn, mode, current_equity):
-    """Equity recorded the first time this mode ran with the guards; drawdown is measured from it."""
-    key = f"{mode}:start_equity"
+def start_equity(conn, mode, current_equity, combined=False):
+    """Equity recorded the first time this mode ran with the guards; drawdown is measured from it.
+    Live mode uses the combined spot + USDT-M futures wallet value (key ...:start_equity_combined)."""
+    key = f"{mode}:start_equity_combined" if combined else f"{mode}:start_equity"
     val = get_state(conn, key)
     if val is None:
         set_state(conn, key, current_equity)
@@ -59,12 +60,12 @@ def loss_streak_pause(conn, mode):
     return datetime.now(timezone.utc) < until, until
 
 
-def drawdown_hit(conn, mode, equity):
-    start = start_equity(conn, mode, equity)
+def drawdown_hit(conn, mode, equity, combined=False):
+    start = start_equity(conn, mode, equity, combined)
     return start > 0 and equity <= start * (1 - MAX_DRAWDOWN_PCT / 100), start
 
 
-def pre_check(conn, cfg, symbol, equity, mode=None):
+def pre_check(conn, cfg, symbol, equity, mode=None, dd_equity=None):
     """Checks that do not depend on size. Returns (ok, reason)."""
     mode = mode or cfg.mode
     if kill_switch_on(conn):
@@ -84,9 +85,13 @@ def pre_check(conn, cfg, symbol, equity, mode=None):
     paused, until = loss_streak_pause(conn, mode)
     if paused:
         return False, f"{LOSS_STREAK} losses in a row - paused until {until:%Y-%m-%d %H:%M} UTC"
-    hit, first = drawdown_hit(conn, mode, equity)
+    if mode == "live":
+        if dd_equity is None:
+            return False, "cannot read the futures wallet for the combined drawdown check - no new entries"
+        equity = dd_equity
+    hit, first = drawdown_hit(conn, mode, equity, combined=(mode == "live"))
     if hit:
-        return False, (f"total drawdown limit hit: equity {equity:.2f} is {MAX_DRAWDOWN_PCT:g}% or more below "
+        return False, (f"total drawdown limit hit: spot+futures equity {equity:.2f} is {MAX_DRAWDOWN_PCT:g}% or more below "
                        f"the starting {first:.2f} USDT - no new entries")
     return True, "ok"
 
