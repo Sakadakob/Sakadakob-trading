@@ -230,10 +230,15 @@ class Agent:
         eq, _ = self.equity()
         comb = self.combined_equity()
         if comb is None:
-            self._alert_once(f"{self.mode}:fut_unreadable", "cannot read the futures wallet (BINANCE_FUTURES_API_KEY "
-                             "missing or failing), so the spot+futures drawdown floor cannot be checked. "
-                             "New entries are stopped until it can.")
+            self._alert_once(f"{self.mode}:fut_unreadable", "cannot read the futures wallet (Binance not answering, "
+                             "or the futures key is missing/failing), so the spot+futures drawdown floor cannot be "
+                             "checked. New spot entries are paused until it can; you'll get a message when it's back.")
         else:
+            if db.get_state(self.conn, f"{self.mode}:fut_unreadable") == "sent":
+                db.set_state(self.conn, f"{self.mode}:fut_unreadable", "")
+                log.info("futures wallet readable again")
+                self.tg.send(f"WATCHDOG: futures wallet readable again (spot+futures {comb:.2f} USDT). "
+                             "New spot entries allowed again.")
             hit, first = risk.drawdown_hit(self.conn, self.mode, comb, combined=True)
             if hit:
                 self._alert_once(f"{self.mode}:dd_alert", f"spot+futures equity {comb:.2f} USDT is "
