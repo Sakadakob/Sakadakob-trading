@@ -64,9 +64,9 @@ def drawdown_hit(conn, mode, equity):
     return start > 0 and equity <= start * (1 - MAX_DRAWDOWN_PCT / 100), start
 
 
-def pre_check(conn, cfg, symbol, equity):
+def pre_check(conn, cfg, symbol, equity, mode=None):
     """Checks that do not depend on size. Returns (ok, reason)."""
-    mode = cfg.mode
+    mode = mode or cfg.mode
     if kill_switch_on(conn):
         return False, "kill switch is on (/stop)"
     if symbol not in ALLOWED_PAIRS or symbol not in cfg.pairs:

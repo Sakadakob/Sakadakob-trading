@@ -25,6 +25,7 @@ import reports
 import risk
 import signals
 from binance import Public, Signed
+from breakout_spot import SpotBreakout
 from executor import DryRunExecutor, LiveExecutor
 from review import Reviewer
 from telegram_bot import Telegram
@@ -52,6 +53,7 @@ class Agent:
             self.executor = LiveExecutor(self.conn, self.signed)
         else:
             self.executor = DryRunExecutor(self.conn, self.mode)
+        self.breakout = SpotBreakout(self) if self.mode in ("live", "dry") else None
 
     # ---------- live safety checks ----------
     def preflight_live(self):
@@ -266,6 +268,8 @@ class Agent:
             first = risk.start_equity(self.conn, self.mode, eq)
             log.info("guards: 3 losses in a row -> 12h pause; no new entries below %.2f USDT (10%% under start "
                      "%.2f); watchdog every %ss", first * 0.9, first, WATCHDOG_SECONDS)
+        if self.breakout:
+            log.info("breakout strategy (spot, long only, 4h): %s", self.breakout.label)
         last_watch = 0.0
         while True:
             for sym in c.pairs:
@@ -277,6 +281,14 @@ class Agent:
                     log.exception("%s cycle error", sym)
                     db.event(self.conn, "cycle_error", symbol=sym, error=str(e))
                     self.tg.send(f"Agent error on {sym}: {e.__class__.__name__}: {str(e)[:200]}")
+                if self.breakout:
+                    try:
+                        self.breakout.tick(sym)
+                    except requests.RequestException as e:
+                        log.warning("%s breakout market data error: %s", sym, e)
+                    except Exception as e:  # noqa: BLE001
+                        log.exception("%s breakout error", sym)
+                        db.event(self.conn, "breakout_error", symbol=sym, error=str(e))
             try:
                 self.daily_jobs()
             except Exception:  # noqa: BLE001

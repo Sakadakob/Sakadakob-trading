@@ -112,6 +112,9 @@ class Signed:
             "belowType": "STOP_LOSS_LIMIT", "belowStopPrice": fmt(stop), "belowPrice": fmt(stop_limit),
             "belowTimeInForce": "GTC", "newOrderRespType": "FULL"})
 
+    def cancel_order_list(self, symbol, list_id):
+        return self._request("DELETE", "/api/v3/orderList", {"symbol": symbol, "orderListId": list_id})
+
     def order_list(self, list_id):
         return self._request("GET", "/api/v3/orderList", {"orderListId": list_id})
 
