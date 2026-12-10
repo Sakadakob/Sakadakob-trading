@@ -7,6 +7,8 @@ import logging
 
 import anthropic
 
+from skills_loader import SkillLibrary
+
 log = logging.getLogger("review")
 
 SYSTEM = """You review proposed spot crypto trades for an automated agent before any order is placed.
@@ -36,6 +38,7 @@ class Reviewer:
     def __init__(self, api_key, model):
         self.model = model
         self.client = anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=120) if api_key else None
+        self.skills = SkillLibrary()
 
     def review(self, context):
         """Returns dict(decision, confidence, reason, model)."""
@@ -43,10 +46,16 @@ class Reviewer:
             return {"decision": "skipped", "confidence": None,
                     "reason": "ANTHROPIC_API_KEY not set (dry-run only)", "model": None}
         try:
+            system, picked = self.skills.system_blocks(SYSTEM, context)
+            log.info("review prompt: %d ECT full-text items: %s", len(picked), ",".join(picked))
+        except Exception as e:  # noqa: BLE001 - never let reference material block a review
+            log.warning("skill library failed (%s); reviewing without it", e)
+            system = SYSTEM
+        try:
             resp = self.client.messages.create(
                 model=self.model,
                 max_tokens=8000,
-                system=SYSTEM,
+                system=system,
                 messages=[{"role": "user", "content": json.dumps(context, default=str)}],
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
                 extra_headers={"anthropic-beta": "server-side-fallback-2026-07-01"},

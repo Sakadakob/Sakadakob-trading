@@ -4,7 +4,8 @@ Runs as a Coolify Docker Compose resource on sakada-lab. No published ports.
 
 Pipeline per closed 15m candle: public market data -> indicators -> signal rule
 (uptrend pullback reclaim) -> risk guard -> sizing -> Claude review
-(claude-sonnet-5-5, approve/reject only, fails closed) -> executor -> Telegram.
+(claude-sonnet-5-5, approve/reject only, fails closed; reads skills/library via
+agent/skills_loader.py as background, ~58k input tokens per review) -> executor -> Telegram.
 
 * `LIVE_TRADING=false` (default): intended orders are written to the `orders`
   table as "dry-run (not sent)"; positions and exits are simulated.
