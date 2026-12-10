@@ -1,5 +1,5 @@
 """Risk guard: every check must pass before an order (real or simulated)."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from binance import floor_to
 from config import ALLOWED_PAIRS
@@ -33,6 +33,37 @@ def day_start_equity(conn, mode, current_equity):
     return float(val)
 
 
+LOSS_STREAK = 3
+LOSS_STREAK_PAUSE_H = 12
+MAX_DRAWDOWN_PCT = 10.0
+
+
+def start_equity(conn, mode, current_equity):
+    """Equity recorded the first time this mode ran with the guards; drawdown is measured from it."""
+    key = f"{mode}:start_equity"
+    val = get_state(conn, key)
+    if val is None:
+        set_state(conn, key, current_equity)
+        return current_equity
+    return float(val)
+
+
+def loss_streak_pause(conn, mode):
+    """(paused, until) - paused for 12h after the last 3 closed trades were all losses."""
+    rows = conn.execute("SELECT pnl_usdt, closed_at FROM positions WHERE mode=%s AND status='closed' "
+                        "AND pnl_usdt IS NOT NULL ORDER BY closed_at DESC LIMIT %s",
+                        (mode, LOSS_STREAK)).fetchall()
+    if len(rows) < LOSS_STREAK or any(r[0] >= 0 for r in rows):
+        return False, None
+    until = rows[0][1] + timedelta(hours=LOSS_STREAK_PAUSE_H)
+    return datetime.now(timezone.utc) < until, until
+
+
+def drawdown_hit(conn, mode, equity):
+    start = start_equity(conn, mode, equity)
+    return start > 0 and equity <= start * (1 - MAX_DRAWDOWN_PCT / 100), start
+
+
 def pre_check(conn, cfg, symbol, equity):
     """Checks that do not depend on size. Returns (ok, reason)."""
     mode = cfg.mode
@@ -50,6 +81,13 @@ def pre_check(conn, cfg, symbol, equity):
     pnl = realized_today(conn, mode)
     if start > 0 and pnl <= -start * cfg.daily_loss_pct / 100:
         return False, f"daily loss limit hit ({pnl:.2f} USDT, limit {cfg.daily_loss_pct}% of {start:.2f})"
+    paused, until = loss_streak_pause(conn, mode)
+    if paused:
+        return False, f"{LOSS_STREAK} losses in a row - paused until {until:%Y-%m-%d %H:%M} UTC"
+    hit, first = drawdown_hit(conn, mode, equity)
+    if hit:
+        return False, (f"total drawdown limit hit: equity {equity:.2f} is {MAX_DRAWDOWN_PCT:g}% or more below "
+                       f"the starting {first:.2f} USDT - no new entries")
     return True, "ok"
 
 

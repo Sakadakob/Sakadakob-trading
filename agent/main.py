@@ -31,6 +31,7 @@ from telegram_bot import Telegram
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stdout)
 log = logging.getLogger("agent")
+WATCHDOG_SECONDS = 300
 SKILL_DIR = Path("/app/skills/crypto-regime-analyzer/scripts")
 
 
@@ -197,6 +198,52 @@ class Agent:
                 "components": {k: v.get("signal") for k, v in rep.get("components", {}).items()
                                if isinstance(v, dict)}}
 
+    # ---------- watchdog (live only) ----------
+    def _kill(self, why):
+        if not db.kill_switch_on(self.conn):
+            db.set_state(self.conn, "kill_switch", "on")
+            db.event(self.conn, "kill_switch", value="on", via="watchdog", reason=why)
+            log.error("WATCHDOG kill switch ON: %s", why)
+            self.tg.send(f"WATCHDOG: kill switch ON - {why}\nNo new entries. Check Binance, then /resume when OK.")
+
+    def _alert_once(self, key, text):
+        if db.get_state(self.conn, key) != "sent":
+            db.set_state(self.conn, key, "sent")
+            log.warning("WATCHDOG: %s", text)
+            self.tg.send(f"WATCHDOG: {text}")
+
+    def watchdog(self):
+        """Every few minutes: compare what Binance holds with what the agent thinks it holds.
+        Risk-reducing only: it can turn the kill switch on and alert, never place orders."""
+        eq, _ = self.equity()
+        hit, first = risk.drawdown_hit(self.conn, self.mode, eq)
+        if hit:
+            self._alert_once(f"{self.mode}:dd_alert", f"equity {eq:.2f} USDT is {risk.MAX_DRAWDOWN_PCT:g}% or more "
+                             f"below the starting {first:.2f} USDT. New entries are stopped.")
+        bal = self.signed.balances()
+        cap = eq * self.cfg.max_position_pct / 100 * 1.10
+        open_rows = self.conn.execute("SELECT symbol, oco_list_id FROM positions WHERE mode='live' "
+                                      "AND status='open'").fetchall()
+        open_syms = {r[0] for r in open_rows}
+        for sym, list_id in open_rows:
+            if list_id is None:
+                self._kill(f"{sym} position has no protective stop order")
+                continue
+            ol = self.signed.order_list(list_id)
+            if ol.get("listOrderStatus") not in ("EXECUTING", "ALL_DONE"):
+                self._kill(f"{sym} stop/target order is {ol.get('listOrderStatus')} - position may be unprotected")
+        for sym, f in self.filters.items():
+            qty = bal.get(f["base"], 0.0)
+            if not qty:
+                continue
+            value = qty * self.public.price(sym)
+            if sym in open_syms and value > cap:
+                self._kill(f"{sym} holding is {value:.2f} USDT, above the {self.cfg.max_position_pct:g}% "
+                           f"position limit (+10% = {cap:.2f})")
+            elif sym not in open_syms and value >= 5:
+                self._alert_once(f"live:untracked:{sym}", f"{qty:g} {f['base']} (~{value:.2f} USDT) is held "
+                                 "but the agent has no open position for it. Not touched; check if that's yours.")
+
     def daily_jobs(self):
         now = datetime.now(timezone.utc)
         today = str(now.date())
@@ -214,6 +261,12 @@ class Agent:
                  c.daily_loss_pct, c.max_trades_per_day, bool(c.anthropic_key), self.tg.enabled)
         self.tg.start_listener()
         self.tg.send(f"Trading agent started - {reports._mode_line(c)}. Send /help for commands.")
+        if self.signed:
+            eq, _ = self.equity()
+            first = risk.start_equity(self.conn, self.mode, eq)
+            log.info("guards: 3 losses in a row -> 12h pause; no new entries below %.2f USDT (10%% under start "
+                     "%.2f); watchdog every %ss", first * 0.9, first, WATCHDOG_SECONDS)
+        last_watch = 0.0
         while True:
             for sym in c.pairs:
                 try:
@@ -228,6 +281,12 @@ class Agent:
                 self.daily_jobs()
             except Exception:  # noqa: BLE001
                 log.exception("daily jobs failed")
+            if self.signed and time.time() - last_watch >= WATCHDOG_SECONDS:
+                last_watch = time.time()
+                try:
+                    self.watchdog()
+                except Exception as e:  # noqa: BLE001 - a failed check must not stop trading safety
+                    log.warning("watchdog check failed: %s", e)
             time.sleep(c.poll_seconds)
 
 
