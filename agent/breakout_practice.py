@@ -1,11 +1,11 @@
-"""Paper-trading (DRY-RUN) copy of the Bitget bot's strategy "A_donchian_4h".
+"""Practice (pretend-money) bot for the 4h breakout strategy.
 
 NO REAL ORDERS. This process has no API keys and no order code: it only reads public Binance
 market data, records pretend futures trades in Postgres (tables paper_*), and sends Telegram
-messages marked [DRY-RUN]. It runs beside the live spot agent and shares nothing with it but
+messages marked [PRACTICE] breakout. It runs beside the live spot agent and shares nothing with it but
 the database server and the Telegram bot (send only; the live agent owns the commands).
 
-Rules (from strategy_A_donchian_4h.md), on closed 4h candles, BTCUSDT / ETHUSDT / PAXGUSDT:
+Rules (4h Donchian 40/20 breakout), on closed 4h candles, BTCUSDT / ETHUSDT / PAXGUSDT:
   entry   LONG if close(c) > UP40, SHORT if close(c) < DN40 (40 candles before c); first tick after close
   stop    3 x ATR14 from entry (checked on 1m data between candles)
   exit    LONG: close < max since entry of (close - 4 x ATR14), or close < DN20; SHORT mirrors;
@@ -27,8 +27,11 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import requests
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s paper %(message)s", stream=sys.stdout)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s breakout %(message)s", stream=sys.stdout)
 log = logging.getLogger("paper")
+
+for _k in ("BINANCE_API_KEY", "BINANCE_API_SECRET", "ANTHROPIC_API_KEY", "LIVE_TRADING"):
+    os.environ.pop(_k, None)  # never needed here; Coolify passes every variable to every container
 
 SPOT = "https://data-api.binance.vision"
 FUT = "https://fapi.binance.com"
@@ -126,7 +129,7 @@ class Telegram:
         self.base = f"https://api.telegram.org/bot{tok}" if tok and self.chat else None
 
     def send(self, text):
-        text = "[DRY-RUN] " + text
+        text = "[PRACTICE] breakout: " + text
         log.info("telegram: %s", text.replace("\n", " | "))
         if not self.base:
             return
@@ -349,7 +352,7 @@ class Paper:
                                  "FROM paper_positions WHERE status='closed'").fetchone()
         prices = {s: price(s) for s in PAIRS}
         eq = self.equity(prices)
-        lines = [f"Bitget-strategy paper report (pretend money, start {START_EQUITY:g} USDT)",
+        lines = [f"Breakout practice report (pretend money, start {START_EQUITY:g} USDT)",
                  f"Equity {eq:.2f} USDT ({eq - START_EQUITY:+.2f}) | closed trades {rows[0]} "
                  f"({rows[2]} winners), realized {rows[1]:+.2f}"]
         for p in self.open_positions():
@@ -362,7 +365,7 @@ class Paper:
         return "\n".join(lines)
 
     def run(self):
-        log.info("paper trader starting: pairs=%s start=%s USDT, NO real orders (no keys, no order code)",
+        log.info("breakout practice bot starting: pairs=%s start=%s USDT, NO real orders (no keys, no order code)",
                  PAIRS, START_EQUITY)
         first = self.state("started_at") is None
         if first:
@@ -389,7 +392,7 @@ class Paper:
                 self.drawdown(self.equity())
                 if not startup_msg_sent:
                     startup_msg_sent = True
-                    self.tg.send("Bitget-strategy paper trader started: BTC, ETH, PAXG on 4h candles, long and short, "
+                    self.tg.send("practice bot started on Binance prices: BTC, ETH, PAXG on 4h candles, long and short, "
                                  f"25 USDT at 2x per pretend trade. NO real orders. BTC regime now: {regime}.\n"
                                  + self.report())
                 today = datetime.now(timezone.utc)
