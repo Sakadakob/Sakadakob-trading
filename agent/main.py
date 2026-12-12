@@ -21,6 +21,7 @@ import requests
 
 import config
 import db
+import gate
 import reports
 import risk
 import signals
@@ -169,6 +170,11 @@ class Agent:
             self.tg.send(f"{tag}{sym} long signal REJECTED by Claude: {rv['reason']}")
             return finish("rejected")
 
+        if self.mode == "live":
+            ok, why = gate.request(self.conn, "spot-agent", sym, "LONG", alert=self.tg.send)
+            if not ok:
+                self.tg.send(f"{sym} long signal BLOCKED by orchestrator: {why}")
+                return finish("blocked", guard_ok=False, guard_reason=f"orchestrator: {why}")
         try:
             fill = self.executor.enter(sym, self.filters[sym], cid, qty, cand["entry"], cand["stop"], cand["target"])
         except Exception as e:  # noqa: BLE001
@@ -297,6 +303,9 @@ class Agent:
             log.info("breakout strategy (spot, long only, 4h): %s", self.breakout.label)
         last_watch = 0.0
         while True:
+            gate.heartbeat(self.conn, "spot-agent")
+            if self.breakout:
+                gate.heartbeat(self.conn, "spot-breakout")
             for sym in c.pairs:
                 try:
                     self.cycle(sym)

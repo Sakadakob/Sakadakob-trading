@@ -7,6 +7,7 @@ import time
 import requests
 
 import db
+import gate
 import reports
 
 log = logging.getLogger("telegram")
@@ -72,7 +73,7 @@ class Telegram:
             db.event(conn, "kill_switch", value="off", via="telegram")
             self.send("Resumed. New entries allowed (risk limits still apply).")
         elif cmd == "/status":
-            self.send(reports.status(conn, self.cfg))
+            self.send(reports.status(conn, self.cfg) + "\n\n" + gate.desk_status(conn))
         elif cmd == "/report":
             self.send(reports.daily(conn, self.cfg))
         elif cmd in ("/start", "/help"):

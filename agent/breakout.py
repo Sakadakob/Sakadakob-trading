@@ -31,6 +31,7 @@ import psycopg
 import requests
 
 import breakout_rules as br
+import gate
 
 for _k in ("BINANCE_API_KEY", "BINANCE_API_SECRET", "ANTHROPIC_API_KEY", "LIVE_TRADING"):
     os.environ.pop(_k, None)  # the spot key is never used here; Coolify passes every variable to every container
@@ -320,6 +321,12 @@ class Breakout:
             self.event("skip", symbol=sym, side=side, reason=why)
             self.tg.send(f"{side} signal on {sym} skipped: {why}")
             return
+        if self.mode == "live":
+            ok, why = gate.request(self.conn, "futures-breakout", sym, side, alert=self.tg.send)
+            if not ok:
+                self.event("skip", symbol=sym, side=side, reason=f"orchestrator: {why}")
+                self.tg.send(f"{side} signal on {sym} BLOCKED by orchestrator: {why}")
+                return
         px = br.price(sym)
         d = 1 if side == "LONG" else -1
         if self.mode == "practice":
@@ -539,6 +546,8 @@ class Breakout:
         regime, regime_at, last_watch = "unknown", 0.0, 0.0
         sent_start = False
         while True:
+            if self.mode == "live":
+                gate.heartbeat(self.conn, "futures-breakout")
             try:
                 if time.time() - regime_at > 3600:
                     regime, regime_at = br.btc_regime(), time.time()

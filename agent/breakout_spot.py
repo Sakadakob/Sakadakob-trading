@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import breakout_rules as br
 import db
+import gate
 import risk
 from binance import floor_to
 from executor import FEE_RATE, DryRunExecutor, _close_position, _order
@@ -102,6 +103,11 @@ class SpotBreakout:
         if qty <= 0 or qty < f["min_qty"] or qty * Decimal(str(px)) < f["min_notional"]:
             self.send(f"{sym} long breakout skipped: {NOTIONAL * mult:g} USDT is below the exchange minimum")
             return
+        if self.live:
+            ok, why = gate.request(self.conn, "spot-breakout", sym, "LONG", alert=self.a.tg.send)
+            if not ok:
+                self.send(f"{sym} long breakout BLOCKED by orchestrator: {why}")
+                return
         try:
             fill = self.executor.enter(sym, f, None, qty, px, stop, target)
         except Exception as e:  # noqa: BLE001
