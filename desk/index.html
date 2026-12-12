@@ -48,8 +48,15 @@ form{display:flex;gap:8px}input{flex:1;font:inherit;padding:8px 10px;border-radi
 <body>
 <header>
   <div><h1>Trading desk</h1><div class="sub" id="upd">loading…</div></div>
-  <div class="btns"><button class="stop" id="stopBtn">Stop all</button><button class="go" id="goBtn">Resume all</button></div>
+  <div class="btns"><button class="stop" id="stopBtn">Stop all</button><button class="go" id="goBtn">Resume all</button><button id="logout">Log out</button></div>
 </header>
+<div id="login" style="display:none;position:fixed;inset:0;z-index:9;background:var(--bg);align-items:center;justify-content:center;padding:20px">
+  <form id="lform" style="background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:12px;width:min(340px,100%)">
+    <b style="font-size:17px">Trading desk</b><span class="small">Enter the desk password</span>
+    <input id="pw" type="password" autocomplete="current-password" placeholder="Password">
+    <button class="go" style="padding:9px">Sign in</button><span class="small" id="lmsg"></span>
+  </form>
+</div>
 <main>
   <div id="banner"></div>
   <section class="risk" id="risk"></section>
@@ -75,7 +82,11 @@ const n=(x,d=2)=>x==null?"n/a":Number(x).toLocaleString(undefined,{minimumFracti
 const ago=t=>{if(!t)return"never";const s=(Date.now()-new Date(t))/1000;return s<90?Math.round(s)+"s ago":s<5400?Math.round(s/60)+"m ago":Math.round(s/3600)+"h ago"};
 const hm=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const NAMES={"orchestrator":"Orchestrator","spot-agent":"Spot agent","spot-breakout":"Spot breakout","futures-breakout":"Futures breakout"};
-async function api(p,o={}){o.headers=Object.assign({"X-Desk":"1","Content-Type":"application/json"},o.headers||{});const r=await fetch(p,o);if(!r.ok)throw new Error(r.status);return r.json()}
+let TOKEN="";try{TOKEN=localStorage.getItem("deskToken")||""}catch(e){}
+function saveToken(t){TOKEN=t;try{t?localStorage.setItem("deskToken",t):localStorage.removeItem("deskToken")}catch(e){}}
+function showLogin(msg){$("#login").style.display="flex";$("#lmsg").textContent=msg||"";setTimeout(()=>$("#pw").focus(),50)}
+async function api(p,o={}){o.headers=Object.assign({"X-Desk-Token":TOKEN,"Content-Type":"application/json"},o.headers||{});const r=await fetch(p,o);
+  if(r.status===401){saveToken("");showLogin();throw new Error("login required")}if(!r.ok)throw new Error(r.status);return r.json()}
 
 function renderState(s){
   if(!s||!s.at){$("#upd").textContent="waiting for the first check…";return}
@@ -124,10 +135,16 @@ $("#filters").innerHTML=["all","trades","alerts","candles"].map(k=>`<button data
 $("#filters").onclick=e=>{const k=e.target.dataset.f;if(!k)return;filter=k;document.querySelectorAll("#filters button").forEach(b=>b.classList.toggle("on",b.dataset.f===k));renderFeed();$("#feed").scrollTop=1e9};
 
 async function tick(){
-  try{renderState(await api("/api/state"))}catch(e){$("#upd").textContent="desk unreachable ("+e.message+")"}
+  try{renderState(await api("/api/state"))}catch(e){if(e.message!=="login required")$("#upd").textContent="desk unreachable ("+e.message+")"}
   try{const rows=await api("/api/messages"+(lastId?"?after="+lastId:""));if(rows.length){MSGS=MSGS.concat(rows).sort((a,b)=>new Date(a.at)-new Date(b.at));lastId=Math.max(lastId,...rows.map(r=>r.id));renderFeed()}}catch(e){}
 }
-tick().then(()=>{$("#feed").scrollTop=1e9});setInterval(tick,10000);
+$("#lform").onsubmit=async e=>{e.preventDefault();$("#lmsg").textContent="checking…";
+  try{const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:$("#pw").value})});
+    if(!r.ok){$("#lmsg").textContent="Wrong password";return}saveToken((await r.json()).token);$("#pw").value="";$("#login").style.display="none";start()}
+  catch(err){$("#lmsg").textContent="Desk unreachable: is the SSH tunnel open?"}};
+$("#logout").onclick=()=>{saveToken("");showLogin()};
+let timer=null;function start(){tick().then(()=>{$("#feed").scrollTop=1e9});if(!timer)timer=setInterval(()=>TOKEN&&tick(),10000)}
+if(TOKEN)start();else showLogin();
 
 $("#ask").onsubmit=async e=>{e.preventDefault();const q=$("#q").value.trim();if(!q)return;$("#q").value="";
   const log=$("#chatlog");log.insertAdjacentHTML("beforeend",`<div class="q">${esc(q)}</div><div class="a" id="pending">thinking…</div>`);log.scrollTop=1e9;

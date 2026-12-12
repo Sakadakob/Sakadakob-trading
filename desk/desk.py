@@ -13,7 +13,6 @@ The web page (password protected) shows the cards, the feed, the risk bar, a cha
 (read-only answers from the current snapshot) and Stop all / Resume all, which set the same
 kill switch that Telegram /stop and /resume set. Nothing here places, cancels or closes orders.
 """
-import base64
 import hashlib
 import hmac
 import json
@@ -547,6 +546,22 @@ def set_kill(on, who="desk"):
              if on else "RESUME ALL from the desk: new entries allowed again (all risk limits still apply).")
 
 
+TOKEN_DAYS = 7
+
+
+def make_token():
+    exp = str(int(time.time()) + TOKEN_DAYS * 86400)
+    return exp + "." + hmac.new(PASSWORD.encode(), b"desk-token:" + exp.encode(), hashlib.sha256).hexdigest()
+
+
+def check_token(tok):
+    exp, _, sig = (tok or "").partition(".")
+    if not exp.isdigit() or int(exp) < time.time() or not PASSWORD:
+        return False
+    good = hmac.new(PASSWORD.encode(), b"desk-token:" + exp.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, good)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "desk"
 
@@ -554,20 +569,12 @@ class Handler(BaseHTTPRequestHandler):
         log.info("http %s %s", self.address_string(), fmt_ % args)
 
     def _auth(self):
-        h = self.headers.get("Authorization", "")
-        ok = False
-        if h.startswith("Basic ") and PASSWORD:
-            try:
-                user, _, pw = base64.b64decode(h[6:]).decode().partition(":")
-                ok = hmac.compare_digest(pw.encode(), PASSWORD.encode())
-            except Exception:  # noqa: BLE001
-                ok = False
-        if not ok:
-            time.sleep(1)
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="Trading desk", charset="UTF-8"')
-            self.end_headers()
-        return ok
+        """API calls carry X-Desk-Token (from POST /api/login). A header, not a cookie, so it also works in
+        embedded browsers/webviews, and a cross-site page cannot trigger Stop/Resume."""
+        if check_token(self.headers.get("X-Desk-Token", "")):
+            return True
+        self._send(401, {"error": "login required"})
+        return False
 
     def _send(self, code, body, ctype="application/json"):
         if not isinstance(body, bytes):
@@ -576,11 +583,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                         "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+                         "style-src 'self' 'unsafe-inline'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -589,10 +595,10 @@ class Handler(BaseHTTPRequestHandler):
             with SNAP_LOCK:
                 s = SNAP["snapshot"]
             return self._send(200 if s and time.time() - s["ts"] < 300 else 503, {"ok": bool(s)})
+        if self.path in ("/", "/index.html") or self.path.startswith("/?"):
+            return self._send(200, PAGE, "text/html; charset=utf-8")  # static shell, no data in it
         if not self._auth():
             return
-        if self.path in ("/", "/index.html"):
-            return self._send(200, PAGE, "text/html; charset=utf-8")
         if self.path == "/api/state":
             with SNAP_LOCK:
                 return self._send(200, SNAP["snapshot"] or {})
@@ -615,15 +621,21 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._auth():
-            return
-        if self.headers.get("X-Desk") != "1":  # blocks cross-site form posts
-            return self._send(403, {"error": "missing header"})
         n = min(int(self.headers.get("Content-Length") or 0), 8000)
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             body = {}
+        if self.path == "/api/login":
+            pw = str(body.get("password", ""))
+            if PASSWORD and hmac.compare_digest(pw.encode(), PASSWORD.encode()):
+                log.info("login ok from %s", self.address_string())
+                return self._send(200, {"token": make_token()})
+            time.sleep(1.5)
+            log.warning("login FAILED from %s", self.address_string())
+            return self._send(401, {"error": "wrong password"})
+        if not self._auth():
+            return
         if self.path == "/api/ask":
             q = str(body.get("q", "")).strip()[:1000]
             if not q:
