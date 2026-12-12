@@ -291,9 +291,15 @@ class Collector:
             pos = [p for p in positions if p["bot"] == bot]
             hb_db = hb.get(f"heartbeat:{bot}")
             health = "ok"
+            stale = c["stale"]
+            if hb_db:  # bots running the gate version write a heartbeat every loop
+                try:
+                    stale = (now - datetime.fromisoformat(hb_db)).total_seconds() > SPOT_STALE_S
+                except ValueError:
+                    pass
             if not c["running"]:
                 health = "down"
-            elif c["stale"] and not hb_db:
+            elif stale:
                 health = "stale"
             elif c["errors_1h"]:
                 health = "errors"
