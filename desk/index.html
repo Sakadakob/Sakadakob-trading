@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading desk</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#16181d;--mute:#6b7280;--line:#e5e7eb;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--acc:#2563eb;--chip:#eef2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--ink:#e8eaee;--mute:#9aa3b2;--line:#262b35;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--acc:#60a5fa;--chip:#222733}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
+h1{font-size:17px;margin:0}.sub{color:var(--mute);font-size:12px}
+.btns{display:flex;gap:8px}button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:7px 12px;cursor:pointer}
+button.stop{border-color:var(--bad);color:var(--bad);font-weight:600}button.go{border-color:var(--ok);color:var(--ok);font-weight:600}
+main{max-width:1200px;margin:0 auto;padding:14px;display:grid;gap:14px}
+.risk{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:10px}
+.rrow{display:grid;grid-template-columns:150px 1fr 170px;gap:10px;align-items:center}
+@media (max-width:640px){.rrow{grid-template-columns:1fr}.rrow .v{text-align:left!important}}
+.bar{height:10px;border-radius:6px;background:var(--chip);overflow:hidden}.bar i{display:block;height:100%;background:var(--ok)}
+.v{text-align:right;font-variant-numeric:tabular-nums}
+.banner{padding:9px 12px;border-radius:10px;font-weight:600}.banner.stop{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.banner.att{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:6px;align-content:start}
+.card h2{font-size:15px;margin:0;display:flex;justify-content:space-between;gap:6px;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--mute)}
+.ok .dot{background:var(--ok)}.attention .dot,.errors .dot,.stale .dot{background:var(--warn)}.down .dot{background:var(--bad)}
+.tag{font-size:11px;padding:2px 7px;border-radius:999px;background:var(--chip);color:var(--mute);font-weight:600}
+.tag.live{color:var(--ok)}.tag.practice{color:var(--warn)}
+.kv{display:flex;justify-content:space-between;gap:8px;font-size:13px}.kv span:first-child{color:var(--mute)}
+.small{font-size:12px;color:var(--mute);word-break:break-word}.pos{font-size:12.5px;padding:6px 8px;border-radius:8px;background:var(--chip)}
+.pos.bad{outline:1px solid var(--bad)}
+.cols{display:grid;grid-template-columns:3fr 2fr;gap:14px}@media (max-width:860px){.cols{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:0}
+.panel h3{margin:0;padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px;display:flex;justify-content:space-between}
+.feed{overflow:auto;max-height:62vh;padding:6px 10px}
+.msg{padding:7px 4px;border-bottom:1px solid var(--line);display:grid;gap:2px}.msg:last-child{border-bottom:0}
+.who{font-size:12px;color:var(--mute)}.who b{color:var(--ink)}.reason{font-size:12.5px;color:var(--mute);border-left:2px solid var(--line);padding-left:8px}
+.who .t{float:right}
+.chat{display:flex;flex-direction:column;gap:8px;padding:10px 14px}
+.chat .log{overflow:auto;max-height:46vh;display:grid;gap:8px}
+.q{justify-self:end;background:var(--acc);color:#fff;padding:7px 10px;border-radius:12px 12px 2px 12px;max-width:90%}
+.a{justify-self:start;background:var(--chip);padding:7px 10px;border-radius:12px 12px 12px 2px;max-width:95%;white-space:pre-wrap}
+form{display:flex;gap:8px}input{flex:1;font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.filters{display:flex;gap:6px;flex-wrap:wrap}.filters button{padding:3px 9px;font-size:12px;border-radius:999px}.filters button.on{background:var(--chip);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Trading desk</h1><div class="sub" id="upd">loading…</div></div>
+  <div class="btns"><button class="stop" id="stopBtn">Stop all</button><button class="go" id="goBtn">Resume all</button></div>
+</header>
+<main>
+  <div id="banner"></div>
+  <section class="risk" id="risk"></section>
+  <section class="cards" id="cards"></section>
+  <section class="cols">
+    <div class="panel">
+      <h3><span>Agent conversation</span><span class="filters" id="filters"></span></h3>
+      <div class="feed" id="feed"></div>
+    </div>
+    <div class="panel">
+      <h3><span>Ask the orchestrator</span><span class="sub">read-only, answered by Claude</span></h3>
+      <div class="chat">
+        <div class="log" id="chatlog"><div class="a">Ask me anything about the bots, positions or risk, e.g. "why was the last ETH signal rejected?"</div></div>
+        <form id="ask"><input id="q" maxlength="1000" placeholder="Your question…" autocomplete="off"><button>Send</button></form>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const n=(x,d=2)=>x==null?"n/a":Number(x).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const ago=t=>{if(!t)return"never";const s=(Date.now()-new Date(t))/1000;return s<90?Math.round(s)+"s ago":s<5400?Math.round(s/60)+"m ago":Math.round(s/3600)+"h ago"};
+const hm=t=>new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const NAMES={"orchestrator":"Orchestrator","spot-agent":"Spot agent","spot-breakout":"Spot breakout","futures-breakout":"Futures breakout"};
+async function api(p,o={}){o.headers=Object.assign({"X-Desk":"1","Content-Type":"application/json"},o.headers||{});const r=await fetch(p,o);if(!r.ok)throw new Error(r.status);return r.json()}
+
+function renderState(s){
+  if(!s||!s.at){$("#upd").textContent="waiting for the first check…";return}
+  $("#upd").textContent="last check "+ago(s.at)+" · Binance spot "+(s.binance.spot?"✓":"✗")+" futures "+(s.binance.futures?"✓":"✗");
+  const r=s.risk, orch=s.agents[0];
+  let b="";
+  if(s.kill_switch) b+=`<div class="banner stop">STOPPED: no new entries on any bot. Open positions keep their stop-loss orders.</div>`;
+  if(orch.issues.length) b+=`<div class="banner att">Attention: ${esc(orch.issues.join(" · "))}</div>`;
+  $("#banner").innerHTML=b;
+  // balance vs floor: bar shows how much room is left above the floor, relative to start equity
+  const room=r.equity!=null&&r.floor&&r.start_equity?Math.max(0,Math.min(1,(r.equity-r.floor)/(r.start_equity-r.floor))):0;
+  const lossShare=r.day_loss_pct!=null?Math.min(1,r.day_loss_pct/r.daily_limit_pct):0;
+  const col=(v,warn)=>v>=1?"var(--bad)":v>=warn?"var(--warn)":"var(--ok)";
+  $("#risk").innerHTML=`
+   <div class="rrow"><b>Balance vs floor</b><div class="bar"><i style="width:${room*100}%;background:${col(1-room,0.8)}"></i></div>
+     <div class="v">${n(r.equity)} / floor ${n(r.floor)}</div></div>
+   <div class="rrow"><b>Today's loss</b><div class="bar"><i style="width:${lossShare*100}%;background:${col(lossShare,0.75)}"></i></div>
+     <div class="v">${n(r.day_loss_pct)}% of ${r.daily_limit_pct}% limit</div></div>
+   <div class="small">Spot ${n(r.spot_equity)} + futures ${n(r.futures_equity)} USDT · open exposure ${n(r.exposure)} USDT ·
+     realized today ${n(r.realized_today)} · ${s.conflicts.length?"<b style='color:var(--bad)'>conflicts: "+esc(s.conflicts.map(c=>c.symbol).join(", "))+"</b>":"no coin conflicts"}</div>`;
+  $("#cards").innerHTML=s.agents.map(a=>{
+    const mode=(a.mode||"").toLowerCase();
+    const pos=a.positions.length?a.positions.map(p=>`<div class="pos ${p.protected===false?"bad":""}">${esc(p.direction)} ${esc(p.symbol)} ${n(p.qty,4)} @ ${n(p.entry,2)} · now ${n(p.price,2)} · stop ${n(p.stop,2)} · ${p.upnl==null?"":(p.upnl>=0?"+":"")+n(p.upnl)} ${p.protected===false?"· STOP ORDER MISSING":p.protected?"· stop on Binance ✓":""}</div>`).join(""):`<div class="small">No open positions</div>`;
+    const extra=a.bot==="orchestrator"?`<div class="small">${a.issues.length?esc(a.issues.join(" · ")):"All bots healthy, risk within limits"}</div>`:
+      `<div class="kv"><span>Container</span><span>${esc(a.status)}${a.restarts?` (${a.restarts} restarts)`:""}</span></div>
+       <div class="kv"><span>Last loop</span><span>${ago(a.heartbeat)}</span></div>
+       <div class="kv"><span>Errors (1h)</span><span>${a.errors_1h}</span></div>
+       <div class="kv"><span>Trades today</span><span>${a.trades_today}</span></div>
+       ${a.blocks&&Object.keys(a.blocks).length?`<div class="small" style="color:var(--warn)">${esc(Object.entries(a.blocks).map(([k,v])=>k.replace("live:","")+": "+v).join("; "))}</div>`:""}`;
+    return `<div class="card ${esc(a.health)}"><h2><span><span class="dot"></span>${NAMES[a.bot]}</span><span class="tag ${mode}">${esc(a.mode)}</span></h2>
+      ${extra}
+      <div class="kv"><span>Today's P&amp;L</span><span>${n(a.realized_today)} realized · ${n(a.upnl)} open</span></div>
+      ${pos}
+      <div class="small"><b>Last:</b> ${esc(a.last_action||"—")}</div></div>`}).join("");
+}
+
+let lastId=0, filter="all", MSGS=[];
+function renderFeed(){
+  const keep=MSGS.filter(m=>filter==="all"||(filter==="trades"&&/(Binance|Claude|Risk guard)/.test(m.from+m.to))||(filter==="alerts"&&/ALERT|Resolved|STOP|RESUME|FAILED|error/i.test(m.text))||(filter==="candles"&&/4h candle/.test(m.text)));
+  const f=$("#feed"), atBottom=f.scrollHeight-f.scrollTop-f.clientHeight<40;
+  f.innerHTML=keep.slice(-300).map(m=>`<div class="msg"><div class="who"><b>${esc(m.from)}</b> → ${esc(m.to)}<span class="t">${hm(m.at)}</span></div>
+    <div>${esc(m.text)}</div>${m.reason?`<div class="reason">${esc(m.reason)}</div>`:""}</div>`).join("")||`<div class="small" style="padding:10px">No messages yet.</div>`;
+  if(atBottom)f.scrollTop=f.scrollHeight;
+}
+$("#filters").innerHTML=["all","trades","alerts","candles"].map(k=>`<button data-f="${k}" class="${k==="all"?"on":""}">${k}</button>`).join("");
+$("#filters").onclick=e=>{const k=e.target.dataset.f;if(!k)return;filter=k;document.querySelectorAll("#filters button").forEach(b=>b.classList.toggle("on",b.dataset.f===k));renderFeed();$("#feed").scrollTop=1e9};
+
+async function tick(){
+  try{renderState(await api("/api/state"))}catch(e){$("#upd").textContent="desk unreachable ("+e.message+")"}
+  try{const rows=await api("/api/messages"+(lastId?"?after="+lastId:""));if(rows.length){MSGS=MSGS.concat(rows).sort((a,b)=>new Date(a.at)-new Date(b.at));lastId=Math.max(lastId,...rows.map(r=>r.id));renderFeed()}}catch(e){}
+}
+tick().then(()=>{$("#feed").scrollTop=1e9});setInterval(tick,10000);
+
+$("#ask").onsubmit=async e=>{e.preventDefault();const q=$("#q").value.trim();if(!q)return;$("#q").value="";
+  const log=$("#chatlog");log.insertAdjacentHTML("beforeend",`<div class="q">${esc(q)}</div><div class="a" id="pending">thinking…</div>`);log.scrollTop=1e9;
+  let ans;try{ans=(await api("/api/ask",{method:"POST",body:JSON.stringify({q})})).answer}catch(err){ans="Could not get an answer ("+err.message+")."}
+  const p=$("#pending");p.removeAttribute("id");p.textContent=ans;log.scrollTop=1e9};
+$("#stopBtn").onclick=async()=>{if(!confirm("Stop ALL new entries on all three bots?\nOpen positions are NOT closed and keep their stop-loss."))return;await api("/api/stop",{method:"POST",body:"{}"});tick()};
+$("#goBtn").onclick=async()=>{if(!confirm("Resume new entries on all three bots? (all risk limits still apply)"))return;await api("/api/resume",{method:"POST",body:"{}"});tick()};
+</script>
+</body>
+</html>
