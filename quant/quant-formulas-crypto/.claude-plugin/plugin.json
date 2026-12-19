@@ -1,0 +1,20 @@
+{
+  "name": "quant-formulas-crypto",
+  "version": "0.2.0",
+  "description": "Crypto edition of DipperPol/quant-formulas-trading for Binance bots: skill + /quant-report, /size-position, /backtest-check. Analysis only.",
+  "author": {
+    "name": "DipperPol",
+    "url": "https://github.com/DipperPol"
+  },
+  "homepage": "https://github.com/DipperPol/quant-formulas-trading",
+  "repository": "https://github.com/DipperPol/quant-formulas-trading",
+  "license": "MIT",
+  "keywords": [
+    "quant",
+    "trading",
+    "finance",
+    "options",
+    "risk",
+    "market-making"
+  ]
+}
